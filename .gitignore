@@ -1,0 +1,23 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Archives & local artifacts
+*.zip
+*.log
+
+# Ablation checkpoints (keep starter/ckpt.pt tracked)
+starter/ckpt_*.pt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
