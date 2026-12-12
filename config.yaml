@@ -1,0 +1,42 @@
+paths:
+  train_corpus: data/train_corpus.txt
+  dev_eval: data/dev_eval.txt
+  bpe_merges: starter/bpe_merges.json
+  default_checkpoint: starter/ckpt.pt
+
+tokenizer:
+  vocab_size: 1024
+  train_chars: 1000000
+
+model:
+  vocab_size: 1024
+  block_size: 256
+  n_layer: 5
+  n_head: 5
+  n_embd: 160
+  dropout: 0.05
+  tie_weights: true
+  use_sdpa: true
+  norm_type: layernorm  # layernorm | rmsnorm
+
+training:
+  steps: 2000
+  ablation_steps: 500
+  seed: 1337
+  device: auto          # auto | cpu | cuda
+  precision: fp32       # fp32 | fp16 | bf16
+  grad_clip: 1.0
+  cpu_threads: 4
+
+verification:
+  kv_prompt_len: 64
+  kv_gen_tokens: 128
+  kv_fp32_tol: 2.0e-5
+  kv_fp64_tol: 1.0e-12
+
+benchmark:
+  sdpa_seq_lens: [128, 256, 512]
+  sdpa_batch_size: 16
+  sdpa_iters: 50
+  sdpa_warmup: 10
+  cuda_dtype: float16   # float16 for Turing/T4; bfloat16 for Ampere+

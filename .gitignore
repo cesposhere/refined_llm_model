@@ -19,5 +19,6 @@ starter/ckpt_*.pt
 # OS & editor files
 .DS_Store
 Thumbs.db
+BUILD_REVIEW.md
 .vscode/
 .idea/

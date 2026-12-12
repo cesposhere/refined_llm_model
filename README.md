@@ -1,53 +1,60 @@
-# From-Scratch GPT Language Model (2,000-Step Speedrun & Benchmarks)
+# From-Scratch Transformer LM (1.75M Params)
 
-A compact PyTorch GPT language model trained from scratch under a **2,000,000-parameter** and **2,000-step** cap, minimizing Bits-Per-Byte (`bpb`) on a mixed English/Hindi corpus, extended with KV-caching, SDPA benchmarking, and normalization/precision ablations.
+A custom GPT language model built and trained from scratch in PyTorch on a mixed English/Hindi corpus, constrained to **< 2M parameters** and **2,000 training steps**, optimizing for **Bits-Per-Byte (BPB)**. Upgraded with KV-cached autoregressive decoding, fused SDPA benchmarking, and controlled normalization/precision ablations.
 
-## Architecture & Highlights
-- **Model (`starter/model.py`):** 5-layer, 5-head pre-norm GPT (`n_embd=160`, `head_dim=32`, `d_ff=640`, `block_size=256`, `vocab_size=1024`, `dropout=0.05`, tied input/output embeddings) totaling **1,751,520 parameters**.
-- **Tokenizer (`starter/tokenizer.py`):** Pure-Python lossless UTF-8 Byte-Pair Encoding (BPE) tokenizer (`vocab_size=1024`, `starter/bpe_merges.json`) with per-word caching.
-- **KV-Cached Decoding (`GPT.generate`):** Incremental `past_kv` caching across attention layers with offset positional embeddings (`2.40x` CPU decode speedup verified by `starter/test_kv_cache.py`).
-- **SDPA vs. Manual Attention (`starter/bench_sdpa.py`):** Configurable `use_sdpa` flag comparing `F.scaled_dot_product_attention` against manual `triu`-masked attention.
-- **Ablation Controls (`starter/train.py`):** CLI flags for `--norm {layernorm,rmsnorm}`, `--precision {fp32,bf16,fp16}`, and `--device {auto,cpu,cuda}` with `torch.amp.autocast` and `GradScaler` support.
+## Architecture & Tokenizer
 
-## Repository Structure
-- `starter/model.py` — `Config`, `RMSNorm`, `SelfAttention`, `Block`, and `GPT` (`forward` + `generate`).
-- `starter/train.py` — Training loop (AdamW with weight-decay groups, cosine LR schedule with warmup, gradient clipping, AMP/device flags).
-- `starter/evaluate.py` — Sliding-window Bits-Per-Byte (`bpb`) evaluation script.
-- `starter/tokenizer.py` & `starter/bpe_merges.json` — Custom BPE tokenizer and trained merge table.
-- `starter/test_kv_cache.py` — Greedy token parity, logit drift check, and KV-cache decode speedup benchmark.
-- `starter/bench_sdpa.py` — Attention throughput and memory benchmark across sequence lengths `(128, 256, 512)`.
-- `starter/ckpt.pt` — 2,000-step trained checkpoint (`2.0931 bpb` on `data/dev_eval.txt`).
-- `data/train_corpus.txt` & `data/dev_eval.txt` — Training and dev evaluation corpora.
+* **Model (`starter/model.py`):** 5-layer, 5-head pre-norm GPT (`n_embd=160`, `block_size=256`, `dropout=0.05`, GELU MLP, tied embedding/LM-head weights) — **1,751,520 parameters**.
+* **Custom BPE Tokenizer (`starter/tokenizer.py`):** Pure-Python Byte-Pair Encoding (`vocab_size=1024`: 256 bytes + 768 merges) with O(1) regex word-level caching, compressing the 7.3M-byte corpus by ~46%.
+* **Training Loop (`starter/train.py`):** AdamW with weight-decay grouping, cosine LR warmup/decay, gradient clipping, manual tensor slicing (bypassing Windows `DataLoader` `spawn` deadlocks), and configurable `--norm` (`layernorm`/`rmsnorm`), `--precision` (`fp32`/`fp16`/`bf16`), and `--device`.
 
-## Environment Setup
+## Baseline Results (2,000 Steps)
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
+| Run | Configuration | Params | Dev BPB (`dev_eval.txt`) |
+| :--- | :--- | ---: | ---: |
+| **Baseline** | Byte-level starter GPT | — | `2.3200` |
+| **Final (`ckpt.pt`)** | Custom BPE (1,024) + 5L / 5H / 160d GPT | `1,751,520` | **`2.0931`** |
 
-*(Note: `requirements.txt` uses PyTorch's lightweight CPU-only wheel index. If you are running on a CUDA GPU, install standard CUDA-enabled PyTorch instead via `pip install torch`.)*
+---
 
-*(On Linux/macOS: `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`.)*
+## Upgrade 2: Inference & Systems Benchmarks
 
-## Usage
+### 1. KV-Cache Verification & Decode Speedup (`starter/test_kv_cache.py`)
+* **Parity Check:** Greedy-decoded tokens match 100% against the non-cached full forward pass (`prompt=64`, `gen=128`).
+* **Max Logit Drift:** `1.14e-05` in FP32 (`sGEMM` prefill vs. `sGEMV` decode accumulation across 5 layers); **`1.95e-14` in FP64** (exact numerical parity).
+* **Decode Speedup (CPU):** **`2.40x`** faster (`18.4` → `44.3` tokens/sec).
 
-Run commands from the `starter/` directory:
+### 2. SDPA vs. Manual Attention (`starter/bench_sdpa.py`)
+Benchmarked on **NVIDIA Tesla T4** (`torch.float16`, `batch_size=16`, `iters=50`):
 
-```powershell
-# Evaluate checkpoint (dev BPB)
-python evaluate.py --checkpoint ckpt.pt --text_file ../data/dev_eval.txt
+| Seq Len | Manual (tok/s) | SDPA (tok/s) | Speedup | Manual VRAM | SDPA VRAM | Memory Drop |
+|--------:|---------------:|-------------:|--------:|------------:|----------:|------------:|
+| 128     | 4,352,552.3    | 13,471,119.4 | **`3.09x`** | 17.09 MB | 12.07 MB | **`-29.4%`** |
+| 256     | 5,485,983.5    | 22,725,323.3 | **`4.14x`** | 36.51 MB | 16.45 MB | **`-55.0%`** |
+| 512     | 3,580,000.3    | 24,525,076.6 | **`6.85x`** | 103.57 MB | 23.32 MB | **`-77.5%`** |
 
-# Verify KV-cache equivalence & measure decode speedup
-python test_kv_cache.py
+### 3. Controlled Ablations (`500 steps`, `seed=1337`, `dev_eval.txt`)
 
-# Benchmark SDPA vs. manual causal attention
-python bench_sdpa.py
+| Ablation | Baseline | Variant | Val BPB Delta | Speedup / Step Time |
+| :--- | :--- | :--- | ---: | ---: |
+| **Normalization (CPU, FP32)** | LayerNorm (`2.3931` BPB) | RMSNorm (`2.3934` BPB, `-1,760` params) | `+0.0003` | **`1.06x`** (`1079` → `1017 ms/step`) |
+| **Precision (Tesla T4)** | FP32 (`2.3888` BPB) | AMP FP16 (`2.3929` BPB) | `+0.0041` | **`1.63x`** (`26` → `16 ms/step`, `13s` → `8s`) |
 
-# Train (2,000 steps)
+---
+
+## Quickstart
+
+Run all commands from the `starter/` directory:
+
+```bash
+# Train (supports --norm layernorm|rmsnorm, --precision fp32|fp16|bf16, --device auto|cpu|cuda)
 python train.py --data ../data/train_corpus.txt --steps 2000 --out ckpt.pt
 
-# Ablation example (RMSNorm vs. LayerNorm, or AMP on CUDA)
-python train.py --data ../data/train_corpus.txt --steps 500 --seed 1337 --norm rmsnorm --precision fp32 --out ckpt_rms.pt
-```
+# Evaluate dev BPB
+python evaluate.py --checkpoint ckpt.pt --text_file ../data/dev_eval.txt
+
+# Verify KV-cache numerical parity & decode speedup
+python test_kv_cache.py
+
+# Benchmark SDPA vs. Manual Attention
+python bench_sdpa.py
